@@ -1,0 +1,1 @@
+import './style.css';import type {ReactNode} from 'react';export const metadata={title:'cakelely — a little cake magic',description:'Design your own cake in 3D.'};export default function Layout({children}:{children:ReactNode}){return <html lang="en"><body>{children}</body></html>}
