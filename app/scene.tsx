@@ -3,7 +3,7 @@ import {Canvas,useThree,type ThreeEvent} from '@react-three/fiber';
 import {OrbitControls,ContactShadows} from '@react-three/drei';
 import {useEffect,useMemo,useRef} from 'react';
 import * as T from 'three';
-import {useStudio,type Design,type Tier,type Decor,type Letter,type Selection,type Kind,type Shape} from './store';
+import {useStudio,type Design,type Tier,type Decor,type Letter,type Selection,type Kind,type Shape,type CustomPart} from './store';
 
 const TAU=Math.PI*2;
 function outline(shape:Shape,r:number,a:number):[number,number]{
@@ -57,11 +57,34 @@ function useObjectDrag(x:number,z:number,y:number,r:number,enabled:boolean,onMov
  useEffect(()=>()=>{if(drag.current&&controls)controls.enabled=true},[controls]);
  return {ref:group,onPointerDown:down,onPointerMove:move,onPointerUp:up,onPointerCancel:cancel};
 }
+function CustomMesh({part}:{part:CustomPart}){
+ const geo=useMemo(()=>{
+  let g:T.BufferGeometry;
+  switch(part.shape){
+   case 'sphere':g=new T.SphereGeometry(.5,24,18);break;
+   case 'box':g=new T.BoxGeometry(1,1,1);break;
+   case 'cylinder':g=new T.CylinderGeometry(.5,.5,1,32);break;
+   case 'cone':g=new T.ConeGeometry(.5,1,32);break;
+   case 'torus':g=new T.TorusGeometry(.36,.14,12,36);break;
+   case 'capsule':g=new T.CapsuleGeometry(.25,.5,6,16);break;
+   default:{
+    let sh=new T.Shape();
+    if(part.shape==='heart')sh=shapePath('heart',.5);
+    else if(part.shape==='star'){for(let i=0;i<10;i++){const a=Math.PI/2+i*Math.PI/5,r=i%2?.23:.5;const x=Math.cos(a)*r,y=Math.sin(a)*r;i===0?sh.moveTo(x,y):sh.lineTo(x,y)}sh.closePath()}
+    else{sh.moveTo(.3,.45);sh.bezierCurveTo(-.52,.65,-.7,-.55,.3,-.45);sh.bezierCurveTo(-.12,-.2,-.12,.2,.3,.45);sh.closePath()}
+    g=new T.ExtrudeGeometry(sh,{depth:.14,bevelEnabled:true,bevelSize:.035,bevelThickness:.035,bevelSegments:3,curveSegments:32})
+   }
+  }
+  g.computeBoundingBox();const v=new T.Vector3();g.boundingBox!.getSize(v);g.center();g.scale(1/Math.max(v.x,.001),1/Math.max(v.y,.001),1/Math.max(v.z,.001));return g;
+ },[part.shape]);useEffect(()=>()=>geo.dispose(),[geo]);
+ return <mesh geometry={geo} position={part.position} scale={part.size} rotation={part.rotation.map(v=>v*Math.PI/180) as [number,number,number]} castShadow receiveShadow><meshStandardMaterial color={part.color} roughness={.58}/></mesh>
+}
 function Piece({d,y,r,selected,onClick,onMove,draggable}:{d:Decor;y:number;r:number;selected:boolean;onClick:(e:ThreeEvent<MouseEvent>)=>void;onMove:(x:number,z:number)=>void;draggable:boolean}){
  const dragProps=useObjectDrag(d.x,d.z,y+d.lift,r,draggable,onMove);
  const c=d.color;const p=(x:number,y:number,z:number):[number,number,number]=>[x,y,z];
  const heart=useMemo(()=>{const g=new T.ExtrudeGeometry(shapePath('heart',.18),{depth:.06,bevelEnabled:true,bevelSize:.02,bevelThickness:.02,bevelSegments:3});g.rotateX(-Math.PI/2);return g},[]);useEffect(()=>()=>heart.dispose(),[heart]);
  return <group {...dragProps} position={[d.x*r,y+d.lift,d.z*r]} rotation={[0,d.rotation*Math.PI/180,0]} scale={d.scale} onClick={onClick}>
+ {d.type==='custom'&&d.parts?.map((part,i)=><CustomMesh key={i} part={part}/>)}
  {d.type==='berry'&&<><Bead position={p(0,.125,0)} color={c} r={.13} scale={[.95,1.2,.95]}/>{Array.from({length:16},(_,i)=>{const a=i*2.399,h=.045+(i%5)*.048,rr=.12*Math.sqrt(Math.max(.1,1-((h-.125)/.16)**2));return <Bead key={i} position={p(Math.cos(a)*rr,h,Math.sin(a)*rr)} color="#f4d08b" r={.009}/>})}{Array.from({length:5},(_,i)=><Bead key={i} position={p(Math.cos(i*TAU/5)*.06,.27,Math.sin(i*TAU/5)*.06)} color="#638b54" r={.065} scale={[1,.25,1]}/>)}</>}
  {d.type==='cherry'&&<><Bead position={p(0,.11,0)} color={c} r={.115}/><mesh><tubeGeometry args={[new T.QuadraticBezierCurve3(new T.Vector3(0,.2,0),new T.Vector3(-.08,.36,0),new T.Vector3(.1,.4,0)),16,.012,8,false]}/><meshStandardMaterial color="#64824c"/></mesh></>}
  {d.type==='candle'&&<><mesh position={[0,.25,0]}><cylinderGeometry args={[.052,.052,.5,24]}/><meshStandardMaterial color={c}/></mesh>{[.1,.23,.36].map(h=><mesh key={h} position={[0,h,0]} rotation={[Math.PI/2,0,0]}><torusGeometry args={[.052,.009,8,24]}/><meshStandardMaterial color="#fff5e6"/></mesh>)}<mesh position={[0,.53,0]}><cylinderGeometry args={[.009,.009,.065,8]}/><meshStandardMaterial color="#594737"/></mesh><Bead position={p(0,.59,0)} color="#ffbb4c" r={.055} scale={[.62,1.5,.62]}/></>}
@@ -81,14 +104,14 @@ function Message({d,y,r,selected,onClick,onMove,draggable}:{d:Letter;y:number;r:
  const width=Math.min(r*1.9,Math.max(d.size*2,d.text.length*d.size*.6));
  return <group {...dragProps} position={[d.x*r,y+.018,d.z*r]} rotation={[0,d.rotation*Math.PI/180,0]} onClick={onClick}><mesh rotation={[-Math.PI/2,0,0]}><planeGeometry args={[width,width/4]}/><meshBasicMaterial map={texture} transparent depthWrite={false} side={T.DoubleSide}/></mesh>{selected&&<mesh position={[0,-.005,0]} rotation={[-Math.PI/2,0,0]} raycast={()=>{}}><planeGeometry args={[width+.04,width/4+.04]}/><meshBasicMaterial color="#a64d68" transparent opacity={.14} depthWrite={false}/></mesh>}</group>
 }
-function Model({design,selection,tool,onSelect,onPlace}:{design:Design;selection:Selection;tool:Kind|'move'|null;onSelect:(s:Selection)=>void;onPlace:(kind:Kind|'move',tierId:string,x:number,z:number)=>void}){
+function Model({design,selection,tool,onSelect,onPlace,readOnly}:{design:Design;readOnly:boolean;selection:Selection;tool:Kind|'move'|null;onSelect:(s:Selection)=>void;onPlace:(kind:Kind|'move',tierId:string,x:number,z:number)=>void}){
  let y=.13;const locations=design.tiers.map(t=>{const bottom=y;y+=t.height;return {t,bottom,top:y}});
  return <><mesh position={[0,.045,0]} receiveShadow castShadow>{design.boardShape==='round'?<cylinderGeometry args={[design.boardSize,design.boardSize,.13,100]}/>:<boxGeometry args={[design.boardSize*1.6,.13,design.boardSize*1.6]}/>}<meshStandardMaterial color={design.board} roughness={.5}/></mesh>
  {locations.map(({t,bottom,top})=><TierMesh key={t.id} t={t} y={bottom} selected={selection?.id===t.id} onClick={e=>{if(e.delta>6)return;e.stopPropagation();if(tool&&Math.abs(e.point.y-top)<.2)onPlace(tool,t.id,Math.max(-1.1,Math.min(1.1,e.point.x/t.radius)),Math.max(-1.1,Math.min(1.1,e.point.z/t.radius)));else onSelect({kind:'tier',id:t.id})}}/>)}
- {design.decor.map(d=>{const l=locations.find(t=>t.t.id===d.tierId);return l&&<Piece key={d.id} d={d} y={l.top} r={l.t.radius} draggable={!tool} onMove={(x,z)=>{const s=useStudio.getState();s.change({decor:s.design.decor.map(a=>a.id===d.id?{...a,x,z}:a)});onSelect({kind:'decor',id:d.id})}} selected={selection?.id===d.id} onClick={e=>{if(e.delta>6)return;e.stopPropagation();onSelect({kind:'decor',id:d.id})}}/>})}
- {design.letters.map(d=>{const l=locations.find(t=>t.t.id===d.tierId);return l&&<Message key={d.id} d={d} y={l.top} r={l.t.radius} draggable={!tool} onMove={(x,z)=>{const s=useStudio.getState();s.change({letters:s.design.letters.map(a=>a.id===d.id?{...a,x,z}:a)});onSelect({kind:'letter',id:d.id})}} selected={selection?.id===d.id} onClick={e=>{if(e.delta>6)return;e.stopPropagation();onSelect({kind:'letter',id:d.id})}}/>})}</>
+ {design.decor.map(d=>{const l=locations.find(t=>t.t.id===d.tierId);return l&&<Piece key={d.id} d={d} y={l.top} r={l.t.radius} draggable={!tool&&!readOnly} onMove={(x,z)=>{const s=useStudio.getState();s.change({decor:s.design.decor.map(a=>a.id===d.id?{...a,x,z}:a)});onSelect({kind:'decor',id:d.id})}} selected={selection?.id===d.id} onClick={e=>{if(e.delta>6)return;e.stopPropagation();onSelect({kind:'decor',id:d.id})}}/>})}
+ {design.letters.map(d=>{const l=locations.find(t=>t.t.id===d.tierId);return l&&<Message key={d.id} d={d} y={l.top} r={l.t.radius} draggable={!tool&&!readOnly} onMove={(x,z)=>{const s=useStudio.getState();s.change({letters:s.design.letters.map(a=>a.id===d.id?{...a,x,z}:a)});onSelect({kind:'letter',id:d.id})}} selected={selection?.id===d.id} onClick={e=>{if(e.delta>6)return;e.stopPropagation();onSelect({kind:'letter',id:d.id})}}/>})}</>
 }
 function Camera({height,width,view,spin}:{height:number;width:number;view:number;spin:boolean}){const {camera,size}=useThree();const controls=useRef<any>(null);useEffect(()=>{const target=height*.48;const d=Math.max(width*2.3,height*1.8,5.5)*Math.max(1,1.15/(size.width/size.height))*(size.width<500?1.18:1);camera.position.set(d*.58,target+d*.62,d*.75);controls.current?.target.set(0,target,0);controls.current?.update()},[camera,height,width,view,size.width,size.height]);return <OrbitControls makeDefault ref={controls} enableDamping minDistance={2} maxDistance={40} maxPolarAngle={Math.PI/2-.03} autoRotate={spin} autoRotateSpeed={1}/>}
-export default function Scene({design,selection,tool,spin,view,onSelect,onPlace}:{design:Design;selection:Selection;tool:Kind|'move'|null;spin:boolean;view:number;onSelect:(s:Selection)=>void;onPlace:(k:Kind|'move',tierId:string,x:number,z:number)=>void}){
- return <Canvas shadows dpr={[1,1.7]} camera={{position:[4,4,6],fov:36,far:100}} gl={{preserveDrawingBuffer:true,antialias:true}} fallback={<div className="loading">WebGL is unavailable on this device.</div>}><color attach="background" args={[design.bg]}/><hemisphereLight args={['#fff5ee','#a9868a',1.65]}/><directionalLight position={[-4,7,5]} intensity={2.5} castShadow shadow-mapSize={[1024,1024]}/><directionalLight position={[4,3,-3]} intensity={1.3}/><Model {...{design,selection,tool,onSelect,onPlace}}/><ContactShadows position={[0,-.04,0]} opacity={.5} scale={14} blur={2.8} far={6}/><Camera height={design.tiers.reduce((n,t)=>n+t.height,.13)} width={Math.max(design.boardSize,...design.tiers.map(t=>t.radius))} view={view} spin={spin}/></Canvas>
+export default function Scene({design,selection,tool,spin,view,onSelect,onPlace,readOnly=false}:{design:Design;readOnly?:boolean;selection:Selection;tool:Kind|'move'|null;spin:boolean;view:number;onSelect:(s:Selection)=>void;onPlace:(k:Kind|'move',tierId:string,x:number,z:number)=>void}){
+ return <Canvas shadows dpr={[1,1.7]} camera={{position:[4,4,6],fov:36,far:100}} gl={{preserveDrawingBuffer:true,antialias:true}} fallback={<div className="loading">WebGL is unavailable on this device.</div>}><color attach="background" args={[design.bg]}/><hemisphereLight args={['#fff5ee','#a9868a',1.65]}/><directionalLight position={[-4,7,5]} intensity={2.5} castShadow shadow-mapSize={[1024,1024]}/><directionalLight position={[4,3,-3]} intensity={1.3}/><Model {...{design,selection,tool,onSelect,onPlace,readOnly}}/><ContactShadows position={[0,-.04,0]} opacity={.5} scale={14} blur={2.8} far={6}/><Camera height={design.tiers.reduce((n,t)=>n+t.height,.13)} width={Math.max(design.boardSize,...design.tiers.map(t=>t.radius))} view={view} spin={spin}/></Canvas>
 }
