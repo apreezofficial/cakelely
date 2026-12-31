@@ -1,9 +1,11 @@
 # Cakelely
 
-A cozy interactive 3D cake designer, built with Next.js, React Three Fiber and Zustand. Select a cake tier or decoration in the preview or Layers panel to edit it. On mobile, use the tool strip and scrollable properties panel.
+A cozy, guided 3D cake decorating studio for everyone.
+
+Choose a cake, customize icing, add toppings, write messages, and share your design. Drag the cake to look around. Drag individual toppings or messages to reposition them, or select an item to use the simple move, resize, turn, duplicate and remove controls. Optional advanced controls give extra precision. On phones, the preview stays above the step-by-step editor.
 
 ```sh
-npm install
+npm ci
 npm run dev
 ```
 

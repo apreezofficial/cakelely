@@ -3,7 +3,7 @@ import {Canvas,useThree,type ThreeEvent} from '@react-three/fiber';
 import {OrbitControls,ContactShadows} from '@react-three/drei';
 import {useEffect,useMemo,useRef} from 'react';
 import * as T from 'three';
-import type {Design,Tier,Decor,Letter,Selection,Kind,Shape} from './store';
+import {useStudio,type Design,type Tier,type Decor,type Letter,type Selection,type Kind,type Shape} from './store';
 
 const TAU=Math.PI*2;
 function outline(shape:Shape,r:number,a:number):[number,number]{
@@ -30,10 +30,38 @@ function TierMesh({t,y,selected,onClick}:{t:Tier;y:number;selected:boolean;onCli
  {selected&&<mesh position={[0,.012,0]} raycast={()=>{}}><tubeGeometry args={[path,120,.014,6,true]}/><meshBasicMaterial color="#a64d68"/></mesh>}
  </group>
 }
-function Piece({d,y,r,selected,onClick}:{d:Decor;y:number;r:number;selected:boolean;onClick:(e:ThreeEvent<MouseEvent>)=>void}){
+function useObjectDrag(x:number,z:number,y:number,r:number,enabled:boolean,onMove:(x:number,z:number)=>void){
+ const group=useRef<T.Group>(null);
+ const controls=useThree(s=>s.controls) as unknown as {enabled:boolean}|null;
+ const drag=useRef<{sx:number;sz:number;px:number;pz:number;moved:boolean}|null>(null);
+ const plane=new T.Plane(new T.Vector3(0,1,0),-y);
+ const point=new T.Vector3();
+ function down(e:ThreeEvent<PointerEvent>){
+  if(!enabled||e.button!==0||!e.ray.intersectPlane(plane,point))return;
+  e.stopPropagation();drag.current={sx:point.x,sz:point.z,px:x,pz:z,moved:false};
+  if(controls)controls.enabled=false;
+  (e.target as unknown as {setPointerCapture:(id:number)=>void}).setPointerCapture(e.pointerId);
+ }
+ function move(e:ThreeEvent<PointerEvent>){
+  const d=drag.current;if(!d||!e.ray.intersectPlane(plane,point)||!group.current)return;
+  e.stopPropagation();const dx=point.x-d.sx,dz=point.z-d.sz;
+  if(Math.hypot(dx,dz)>.035)d.moved=true;
+  if(d.moved){group.current.position.x=Math.max(-1.1,Math.min(1.1,d.px+dx/r))*r;group.current.position.z=Math.max(-1.1,Math.min(1.1,d.pz+dz/r))*r}
+ }
+ function up(e:ThreeEvent<PointerEvent>){
+  const d=drag.current;if(!d)return;e.stopPropagation();drag.current=null;if(controls)controls.enabled=true;
+  (e.target as unknown as {releasePointerCapture:(id:number)=>void}).releasePointerCapture(e.pointerId);
+  if(d.moved&&group.current)onMove(group.current.position.x/r,group.current.position.z/r);
+ }
+ function cancel(){drag.current=null;if(controls)controls.enabled=true;if(group.current)group.current.position.set(x*r,y,z*r)}
+ useEffect(()=>()=>{if(drag.current&&controls)controls.enabled=true},[controls]);
+ return {ref:group,onPointerDown:down,onPointerMove:move,onPointerUp:up,onPointerCancel:cancel};
+}
+function Piece({d,y,r,selected,onClick,onMove,draggable}:{d:Decor;y:number;r:number;selected:boolean;onClick:(e:ThreeEvent<MouseEvent>)=>void;onMove:(x:number,z:number)=>void;draggable:boolean}){
+ const dragProps=useObjectDrag(d.x,d.z,y+d.lift,r,draggable,onMove);
  const c=d.color;const p=(x:number,y:number,z:number):[number,number,number]=>[x,y,z];
  const heart=useMemo(()=>{const g=new T.ExtrudeGeometry(shapePath('heart',.18),{depth:.06,bevelEnabled:true,bevelSize:.02,bevelThickness:.02,bevelSegments:3});g.rotateX(-Math.PI/2);return g},[]);useEffect(()=>()=>heart.dispose(),[heart]);
- return <group position={[d.x*r,y+d.lift,d.z*r]} rotation={[0,d.rotation*Math.PI/180,0]} scale={d.scale} onClick={onClick}>
+ return <group {...dragProps} position={[d.x*r,y+d.lift,d.z*r]} rotation={[0,d.rotation*Math.PI/180,0]} scale={d.scale} onClick={onClick}>
  {d.type==='berry'&&<><Bead position={p(0,.125,0)} color={c} r={.13} scale={[.95,1.2,.95]}/>{Array.from({length:16},(_,i)=>{const a=i*2.399,h=.045+(i%5)*.048,rr=.12*Math.sqrt(Math.max(.1,1-((h-.125)/.16)**2));return <Bead key={i} position={p(Math.cos(a)*rr,h,Math.sin(a)*rr)} color="#f4d08b" r={.009}/>})}{Array.from({length:5},(_,i)=><Bead key={i} position={p(Math.cos(i*TAU/5)*.06,.27,Math.sin(i*TAU/5)*.06)} color="#638b54" r={.065} scale={[1,.25,1]}/>)}</>}
  {d.type==='cherry'&&<><Bead position={p(0,.11,0)} color={c} r={.115}/><mesh><tubeGeometry args={[new T.QuadraticBezierCurve3(new T.Vector3(0,.2,0),new T.Vector3(-.08,.36,0),new T.Vector3(.1,.4,0)),16,.012,8,false]}/><meshStandardMaterial color="#64824c"/></mesh></>}
  {d.type==='candle'&&<><mesh position={[0,.25,0]}><cylinderGeometry args={[.052,.052,.5,24]}/><meshStandardMaterial color={c}/></mesh>{[.1,.23,.36].map(h=><mesh key={h} position={[0,h,0]} rotation={[Math.PI/2,0,0]}><torusGeometry args={[.052,.009,8,24]}/><meshStandardMaterial color="#fff5e6"/></mesh>)}<mesh position={[0,.53,0]}><cylinderGeometry args={[.009,.009,.065,8]}/><meshStandardMaterial color="#594737"/></mesh><Bead position={p(0,.59,0)} color="#ffbb4c" r={.055} scale={[.62,1.5,.62]}/></>}
@@ -47,19 +75,20 @@ function Piece({d,y,r,selected,onClick}:{d:Decor;y:number;r:number;selected:bool
  {selected&&<mesh position={[0,.014,0]} rotation={[-Math.PI/2,0,0]} raycast={()=>{}}><ringGeometry args={[.23,.245,48]}/><meshBasicMaterial color="#a64d68" side={T.DoubleSide}/></mesh>}
  </group>
 }
-function Message({d,y,r,selected,onClick}:{d:Letter;y:number;r:number;selected:boolean;onClick:(e:ThreeEvent<MouseEvent>)=>void}){
+function Message({d,y,r,selected,onClick,onMove,draggable}:{d:Letter;y:number;r:number;selected:boolean;onClick:(e:ThreeEvent<MouseEvent>)=>void;onMove:(x:number,z:number)=>void;draggable:boolean}){
+ const dragProps=useObjectDrag(d.x,d.z,y+.018,r,draggable,onMove);
  const texture=useMemo(()=>{const canvas=document.createElement('canvas');canvas.width=1024;canvas.height=256;const ctx=canvas.getContext('2d')!;ctx.clearRect(0,0,1024,256);ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle=d.color;ctx.font=d.font==='script'?'italic 110px Georgia':d.font==='serif'?'110px Georgia':'bold 100px Arial';ctx.fillText(d.text,512,128,990);const t=new T.CanvasTexture(canvas);t.colorSpace=T.SRGBColorSpace;return t},[d.text,d.color,d.font]);useEffect(()=>()=>texture.dispose(),[texture]);
  const width=Math.min(r*1.9,Math.max(d.size*2,d.text.length*d.size*.6));
- return <group position={[d.x*r,y+.018,d.z*r]} rotation={[0,d.rotation*Math.PI/180,0]} onClick={onClick}><mesh rotation={[-Math.PI/2,0,0]}><planeGeometry args={[width,width/4]}/><meshBasicMaterial map={texture} transparent depthWrite={false} side={T.DoubleSide}/></mesh>{selected&&<mesh position={[0,-.005,0]} rotation={[-Math.PI/2,0,0]} raycast={()=>{}}><planeGeometry args={[width+.04,width/4+.04]}/><meshBasicMaterial color="#a64d68" transparent opacity={.14} depthWrite={false}/></mesh>}</group>
+ return <group {...dragProps} position={[d.x*r,y+.018,d.z*r]} rotation={[0,d.rotation*Math.PI/180,0]} onClick={onClick}><mesh rotation={[-Math.PI/2,0,0]}><planeGeometry args={[width,width/4]}/><meshBasicMaterial map={texture} transparent depthWrite={false} side={T.DoubleSide}/></mesh>{selected&&<mesh position={[0,-.005,0]} rotation={[-Math.PI/2,0,0]} raycast={()=>{}}><planeGeometry args={[width+.04,width/4+.04]}/><meshBasicMaterial color="#a64d68" transparent opacity={.14} depthWrite={false}/></mesh>}</group>
 }
 function Model({design,selection,tool,onSelect,onPlace}:{design:Design;selection:Selection;tool:Kind|'move'|null;onSelect:(s:Selection)=>void;onPlace:(kind:Kind|'move',tierId:string,x:number,z:number)=>void}){
  let y=.13;const locations=design.tiers.map(t=>{const bottom=y;y+=t.height;return {t,bottom,top:y}});
  return <><mesh position={[0,.045,0]} receiveShadow castShadow>{design.boardShape==='round'?<cylinderGeometry args={[design.boardSize,design.boardSize,.13,100]}/>:<boxGeometry args={[design.boardSize*1.6,.13,design.boardSize*1.6]}/>}<meshStandardMaterial color={design.board} roughness={.5}/></mesh>
  {locations.map(({t,bottom,top})=><TierMesh key={t.id} t={t} y={bottom} selected={selection?.id===t.id} onClick={e=>{if(e.delta>6)return;e.stopPropagation();if(tool&&Math.abs(e.point.y-top)<.2)onPlace(tool,t.id,Math.max(-1.1,Math.min(1.1,e.point.x/t.radius)),Math.max(-1.1,Math.min(1.1,e.point.z/t.radius)));else onSelect({kind:'tier',id:t.id})}}/>)}
- {design.decor.map(d=>{const l=locations.find(t=>t.t.id===d.tierId);return l&&<Piece key={d.id} d={d} y={l.top} r={l.t.radius} selected={selection?.id===d.id} onClick={e=>{if(e.delta>6)return;e.stopPropagation();onSelect({kind:'decor',id:d.id})}}/>})}
- {design.letters.map(d=>{const l=locations.find(t=>t.t.id===d.tierId);return l&&<Message key={d.id} d={d} y={l.top} r={l.t.radius} selected={selection?.id===d.id} onClick={e=>{if(e.delta>6)return;e.stopPropagation();onSelect({kind:'letter',id:d.id})}}/>})}</>
+ {design.decor.map(d=>{const l=locations.find(t=>t.t.id===d.tierId);return l&&<Piece key={d.id} d={d} y={l.top} r={l.t.radius} draggable={!tool} onMove={(x,z)=>{const s=useStudio.getState();s.change({decor:s.design.decor.map(a=>a.id===d.id?{...a,x,z}:a)});onSelect({kind:'decor',id:d.id})}} selected={selection?.id===d.id} onClick={e=>{if(e.delta>6)return;e.stopPropagation();onSelect({kind:'decor',id:d.id})}}/>})}
+ {design.letters.map(d=>{const l=locations.find(t=>t.t.id===d.tierId);return l&&<Message key={d.id} d={d} y={l.top} r={l.t.radius} draggable={!tool} onMove={(x,z)=>{const s=useStudio.getState();s.change({letters:s.design.letters.map(a=>a.id===d.id?{...a,x,z}:a)});onSelect({kind:'letter',id:d.id})}} selected={selection?.id===d.id} onClick={e=>{if(e.delta>6)return;e.stopPropagation();onSelect({kind:'letter',id:d.id})}}/>})}</>
 }
-function Camera({height,width,view,spin}:{height:number;width:number;view:number;spin:boolean}){const {camera,size}=useThree();const controls=useRef<any>(null);useEffect(()=>{const target=height*.48;const d=Math.max(width*2.3,height*1.8,5.5)*Math.max(1,1.15/(size.width/size.height))*(size.width<500?1.18:1);camera.position.set(d*.58,target+d*.62,d*.75);controls.current?.target.set(0,target,0);controls.current?.update()},[camera,height,width,view,size.width,size.height]);return <OrbitControls ref={controls} enableDamping minDistance={2} maxDistance={40} maxPolarAngle={Math.PI/2-.03} autoRotate={spin} autoRotateSpeed={1}/>}
+function Camera({height,width,view,spin}:{height:number;width:number;view:number;spin:boolean}){const {camera,size}=useThree();const controls=useRef<any>(null);useEffect(()=>{const target=height*.48;const d=Math.max(width*2.3,height*1.8,5.5)*Math.max(1,1.15/(size.width/size.height))*(size.width<500?1.18:1);camera.position.set(d*.58,target+d*.62,d*.75);controls.current?.target.set(0,target,0);controls.current?.update()},[camera,height,width,view,size.width,size.height]);return <OrbitControls makeDefault ref={controls} enableDamping minDistance={2} maxDistance={40} maxPolarAngle={Math.PI/2-.03} autoRotate={spin} autoRotateSpeed={1}/>}
 export default function Scene({design,selection,tool,spin,view,onSelect,onPlace}:{design:Design;selection:Selection;tool:Kind|'move'|null;spin:boolean;view:number;onSelect:(s:Selection)=>void;onPlace:(k:Kind|'move',tierId:string,x:number,z:number)=>void}){
  return <Canvas shadows dpr={[1,1.7]} camera={{position:[4,4,6],fov:36,far:100}} gl={{preserveDrawingBuffer:true,antialias:true}} fallback={<div className="loading">WebGL is unavailable on this device.</div>}><color attach="background" args={[design.bg]}/><hemisphereLight args={['#fff5ee','#a9868a',1.65]}/><directionalLight position={[-4,7,5]} intensity={2.5} castShadow shadow-mapSize={[1024,1024]}/><directionalLight position={[4,3,-3]} intensity={1.3}/><Model {...{design,selection,tool,onSelect,onPlace}}/><ContactShadows position={[0,-.04,0]} opacity={.5} scale={14} blur={2.8} far={6}/><Camera height={design.tiers.reduce((n,t)=>n+t.height,.13)} width={Math.max(design.boardSize,...design.tiers.map(t=>t.radius))} view={view} spin={spin}/></Canvas>
 }
